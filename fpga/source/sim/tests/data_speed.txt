@@ -1,0 +1,42 @@
+# Writes to DATA0 and DATA1 with one idle cycle between, then read them back. ADDR0 = $10000, ADDR1 = $10100.
+# On 2026-12-12 the RTL needed at least 1 idle cycle between VERA writes up to 12MHz, 2 at 14MHz, and failed at
+# 16MHz; writes on consecutive cycles (gap 0, as a 65C816 does with a 16-bit sta to $9F23) get mixed up.
+
+print 8MHz
+cpu 8
+gap 3
+w 9F25 00
+w 9F20 00
+w 9F21 00
+w 9F22 11
+w 9F25 01
+w 9F20 00
+w 9F21 01
+w 9F22 11
+gap 1
+w 9F23 11
+w 9F24 21
+w 9F23 12
+w 9F24 22
+w 9F23 13
+w 9F24 23
+w 9F23 14
+w 9F24 24
+gap 3
+w 9F25 00
+w 9F20 00
+w 9F21 00
+w 9F22 11
+w 9F25 01
+w 9F20 00
+w 9F21 01
+w 9F22 11
+r 9F23 11
+r 9F23 12
+r 9F23 13
+r 9F23 14
+r 9F24 21
+r 9F24 22
+r 9F24 23
+r 9F24 24
+print 12MHz

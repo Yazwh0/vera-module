@@ -1,0 +1,102 @@
+import BM="bm.bmasm";
+
+// FX cache writes: a 64x32 rectangle of colour $2A at (96, 40) on a 320x240 8bpp bitmap.
+// The first STP is the starting state for the RTL, which then makes the same VERA writes the app makes between its
+// two STPs, taken from the emulator's history. The second STP's screen is the reference.
+
+BM.X16Header();
+
+    sei                 ; keep the KERNAL's interrupt handler away from VERA
+
+    stz $9F25           ; DCSEL 0, ADDRSEL 0
+    lda #$40            ; 2x scale, 320x240
+    sta $9F2A
+    sta $9F2B
+    lda #$11            ; VGA, layer 0 only
+    sta $9F29
+    lda #$07            ; layer 0: bitmap, 8bpp
+    sta $9F2D
+    stz $9F2F           ; bitmap at $00000, 320 wide
+
+    ; fill the bitmap with colour 6, 300 pages of 256 bytes
+    stz $9F20
+    stz $9F21
+    lda #$10            ; increment 1
+    sta $9F22
+    lda #6
+    ldx #<300
+    ldy #>300 + 1
+.page:
+    phx
+    ldx #0
+.byte:
+    sta $9F23
+    dex
+    bne byte
+    plx
+    dex
+    bne page
+    dey
+    bne page
+
+    stp                 ; starting state
+
+    lda #$0C            ; DCSEL 6: the cache
+    sta $9F25
+    lda #$2A
+    sta $9F29
+    sta $9F2A
+    sta $9F2B
+    sta $9F2C
+    lda #$04            ; DCSEL 2: FX_CTRL, cache writes on
+    sta $9F25
+    lda #$40
+    sta $9F29
+    stz $9F25           ; DCSEL 0, ADDRSEL 0
+
+    lda #$60            ; row address, 40 * 320 + 96 = $3260
+    sta $30
+    lda #$32
+    sta $31
+    ldy #32
+.row:
+    lda $30
+    sta $9F20
+    lda $31
+    sta $9F21
+    lda #$30            ; increment 4
+    sta $9F22
+    ldx #16
+.col:
+    stz $9F23           ; writes the whole cache, 4 pixels
+    dex
+    bne col
+    clc
+    lda $30
+    adc #$40            ; next row, +320
+    sta $30
+    lda $31
+    adc #$01
+    sta $31
+    dey
+    bne row
+
+    lda #$04            ; FX_CTRL back to normal
+    sta $9F25
+    stz $9F29
+    stz $9F25
+
+    lda #$5C            ; read back across the rectangle's left edge, (92, 40) to (99, 40)
+    sta $9F20
+    lda #$32
+    sta $9F21
+    lda #$10            ; increment 1
+    sta $9F22
+    ldx #8
+.read:
+    lda $9F23
+    dex
+    bne read
+
+    stp                 ; reference
+    rts

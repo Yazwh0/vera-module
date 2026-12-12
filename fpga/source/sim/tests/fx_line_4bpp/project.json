@@ -1,0 +1,5 @@
+{
+  "source": "src/main.bmasm",
+  "outputFolder": "app",
+  "compileOptions": { "binFolder": "bin", "rebuild": true }
+}

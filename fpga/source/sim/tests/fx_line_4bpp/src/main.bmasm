@@ -1,0 +1,100 @@
+import BM="bm.bmasm";
+
+// FX line draw in 4bpp, on a 320x240 4bpp bitmap. Two lines of 100 pixels with a slope of 0.4:
+//   shallow, from (20, 20): ADDR1 steps a nibble (x), ADDR0's increment of 160 steps a row (y). Draws properly.
+//   steep, from (200, 20):  ADDR1 steps 160 (y), ADDR0's nibble increment steps x. The hardware doesn't move
+//                           ADDR1's nibble here, so this one's broken (the emulator's --fxfixed draws it properly).
+// The first STP is the RTL's starting state; the second STP's screen is the reference.
+
+BM.X16Header();
+
+    sei                 ; keep the KERNAL's interrupt handler away from VERA
+
+    stz $9F25           ; DCSEL 0, ADDRSEL 0
+    lda #$40            ; 2x scale, 320x240
+    sta $9F2A
+    sta $9F2B
+    lda #$11            ; VGA, layer 0 only
+    sta $9F29
+    lda #$06            ; layer 0: bitmap, 4bpp
+    sta $9F2D
+    stz $9F2F           ; bitmap at $00000, 320 wide
+
+    ; clear the bitmap, 150 pages of 256 bytes
+    stz $9F20
+    stz $9F21
+    lda #$10            ; increment 1
+    sta $9F22
+    lda #0
+    ldy #150
+.page:
+    ldx #0
+.byte:
+    sta $9F23
+    dex
+    bne byte
+    dey
+    bne page
+
+    lda #$04            ; DCSEL 2: FX_CTRL, line draw (address mode 1) in 4-bit mode
+    sta $9F25
+    lda #$05
+    sta $9F29
+    stz $9F25
+
+    stp                 ; starting state
+
+    ; shallow line from (20, 20): 20 * 160 + 10 = $0C8A
+    stz $9F25           ; ADDRSEL 0: ADDR0's increment is the short step, 160 (a row)
+    lda #$D0
+    sta $9F22
+    lda #$01            ; ADDRSEL 1
+    sta $9F25
+    lda #$8A
+    sta $9F20
+    lda #$0C
+    sta $9F21
+    lda #$04            ; nibble increment, nibble 0
+    sta $9F22
+    lda #$06            ; DCSEL 3: X_INCR, 0.4 = $00CD (6.9 fixed point)
+    sta $9F25
+    lda #$CD
+    sta $9F29
+    stz $9F2A
+    jsr draw
+
+    ; steep line from (200, 20): 20 * 160 + 100 = $0CE4
+    stz $9F25           ; ADDRSEL 0: ADDR0's increment is the short step, a nibble
+    lda #$04
+    sta $9F22
+    lda #$01            ; ADDRSEL 1
+    sta $9F25
+    lda #$E4
+    sta $9F20
+    lda #$0C
+    sta $9F21
+    lda #$D0            ; increment 160 (a row), nibble 0
+    sta $9F22
+    lda #$06            ; DCSEL 3: X_INCR, 0.4
+    sta $9F25
+    lda #$CD
+    sta $9F29
+    stz $9F2A
+    jsr draw
+
+    lda #$04            ; FX_CTRL back to normal
+    sta $9F25
+    stz $9F29
+    stz $9F25
+
+    stp                 ; reference
+    rts
+
+.draw:                  ; 100 pixels of colour 1 through DATA1
+    lda #$11
+    ldx #100
+.pixel:
+    sta $9F24
+    dex
+    bne pixel
+    rts
