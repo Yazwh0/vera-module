@@ -1023,7 +1023,7 @@ module top(
     wire       next_frame;
     wire       composer_display_current_field;
 
-    wire       dc_interlaced = video_output_mode_r[1];
+    wire       dc_interlaced = 1'b0;
 
     composer composer(
         .rst(reset),
@@ -1088,46 +1088,8 @@ module top(
         .rd_addr_i(composer_display_data),
         .rd_data_o(palette_rgb_data));
 
-    //////////////////////////////////////////////////////////////////////////
-    // Composite video
-    //////////////////////////////////////////////////////////////////////////
-    wire       video_composite_next_frame;
-    wire       video_composite_next_line;
-    wire       video_composite_display_next_pixel;
-    wire       video_composite_vblank_pulse;
-
-    wire [5:0] video_composite_luma, video_composite_chroma;
-    wire [3:0] video_rgb_r, video_rgb_g, video_rgb_b;
-    wire       video_rgb_sync_n;
-    wire       video_rgb_hsync;
-    wire       video_rgb_vsync;
-    wire [5:0] video_composite_chroma2 = chroma_disable_r ? 6'd0 : video_composite_chroma;
-
-    video_composite video_composite(
-        .rst(reset),
-        .clk(clk),
-
-        // Line buffer / palette interface
-        .palette_rgb_data(palette_rgb_data[11:0]),
-        .interlace(line_interlace_mode_r),
-
-        .next_frame(video_composite_next_frame),
-        .next_line(video_composite_next_line),
-        .next_pixel(video_composite_display_next_pixel),
-        .vblank_pulse(video_composite_vblank_pulse),
-        .current_field(composer_display_current_field),
-
-        // Composite interface
-        .luma(video_composite_luma),
-        .chroma(video_composite_chroma),
-
-        // RGB interface
-        .rgb_r(video_rgb_r),
-        .rgb_g(video_rgb_g),
-        .rgb_b(video_rgb_b),
-        .rgb_sync_n(video_rgb_sync_n),
-        .rgb_hsync(video_rgb_hsync),
-        .rgb_vsync(video_rgb_vsync));
+    // VGA only: the composite and RGB outputs are left out (a trial, to make room)
+    assign composer_display_current_field = 1'b0;
 
     //////////////////////////////////////////////////////////////////////////
     // VGA video
@@ -1162,10 +1124,10 @@ module top(
     //////////////////////////////////////////////////////////////////////////
     // Video output selection
     //////////////////////////////////////////////////////////////////////////
-    assign next_frame   = video_output_mode_r[1] ? video_composite_next_frame         : video_vga_next_frame;
-    assign next_line    = video_output_mode_r[1] ? video_composite_next_line          : video_vga_next_line;
-    assign next_pixel   = video_output_mode_r[1] ? video_composite_display_next_pixel : video_vga_display_next_pixel;
-    assign vblank_pulse = video_output_mode_r[1] ? video_composite_vblank_pulse       : video_vga_vblank_pulse;
+    assign next_frame   = video_vga_next_frame;
+    assign next_line    = video_vga_next_line;
+    assign next_pixel   = video_vga_display_next_pixel;
+    assign vblank_pulse = video_vga_vblank_pulse;
 
     always @(posedge clk) case (video_output_mode_r)
         2'b01: begin
@@ -1174,27 +1136,6 @@ module top(
             vga_b     <= video_vga_b;
             vga_hsync <= video_vga_hsync;
             vga_vsync <= video_vga_vsync;
-        end
-
-        2'b10: begin
-            vga_r     <= video_composite_luma[5:2];
-            vga_g     <= {video_composite_luma[1:0], video_composite_chroma2[5:4]};
-            vga_b     <= video_composite_chroma2[3:0];
-            vga_hsync <= 0;
-            vga_vsync <= 0;
-        end
-
-        2'b11: begin
-            vga_r     <= video_rgb_r;
-            vga_g     <= video_rgb_g;
-            vga_b     <= video_rgb_b;
-            if (chroma_disable_r) begin
-                vga_hsync <= video_rgb_hsync;
-                vga_vsync <= video_rgb_vsync;
-            end else begin
-                vga_hsync <= video_rgb_sync_n;
-                vga_vsync <= 1'b0;
-            end
         end
 
         default: begin
