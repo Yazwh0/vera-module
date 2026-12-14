@@ -74,6 +74,31 @@ module top(
     wire        ib_write_r;
     wire        ib_do_access_r;
 
+    // addr_data's VRAM accesses, before the copper's writes are merged in
+    wire [16:0] ib_addr_ad;
+    wire        ib_addr_nibble_ad, ib_4bit_mode_ad, ib_cache_write_enabled_ad, ib_transparency_enabled_ad;
+    wire        ib_one_byte_cache_cycling_ad, ib_write_ad, ib_do_access_ad;
+    wire [31:0] ib_mult_accum_cache32_ad;
+    wire  [7:0] ib_cache8_ad, ib_wrdata_ad;
+
+    // The copper's VRAM writes (POKE, POKE2) go on the same bus when addr_data isn't using it, as plain byte writes,
+    // so they reach VRAM, the palette, the sprite attributes and the PSG like a CPU write through DATA0
+    wire        cop_poke_req;
+    wire [16:0] cop_poke_addr;
+    wire  [7:0] cop_poke_data;
+    wire        cop_poke_grant = cop_poke_req && !ib_do_access_ad;
+    assign ib_addr_r                   = cop_poke_grant ? cop_poke_addr : ib_addr_ad;
+    assign ib_addr_nibble_r            = !cop_poke_grant && ib_addr_nibble_ad;
+    assign ib_4bit_mode_r              = !cop_poke_grant && ib_4bit_mode_ad;
+    assign ib_cache_write_enabled_r    = !cop_poke_grant && ib_cache_write_enabled_ad;
+    assign ib_transparency_enabled_r   = !cop_poke_grant && ib_transparency_enabled_ad;
+    assign ib_one_byte_cache_cycling_r = !cop_poke_grant && ib_one_byte_cache_cycling_ad;
+    assign ib_mult_accum_cache32_r     = ib_mult_accum_cache32_ad;
+    assign ib_cache8_r                 = ib_cache8_ad;
+    assign ib_wrdata_r                 = cop_poke_grant ? cop_poke_data : ib_wrdata_ad;
+    assign ib_write_r                  = cop_poke_grant || ib_write_ad;
+    assign ib_do_access_r              = cop_poke_grant || ib_do_access_ad;
+
     wire  [7:0] fx_fill_length_low;
     wire  [7:0] fx_fill_length_high;
 
@@ -187,6 +212,7 @@ module top(
                 6'h0: rddata = {current_field, sprites_enabled_r, l1_enabled_r, l0_enabled_r, line_interlace_mode_r, chroma_disable_r, video_output_mode_r};
                 6'h1: rddata = dc_active_hstart_r[9:2];
                 6'h2: rddata = {fx_transparency_enabled, fx_cache_write_enabled, fx_cache_fill_enabled, fx_one_byte_cache_cycling, fx_16bit_hop, fx_4bit_mode, fx_addr1_mode};
+                6'h7: rddata = {7'b0, copper_enabled_r};
                 default: rddata = "V";
             endcase
         end
@@ -194,6 +220,7 @@ module top(
             case(dc_select_r)
                 6'h0: rddata = dc_hscale_r;
                 6'h1: rddata = dc_active_hstop_r[9:2];
+                6'h7: rddata = cop_list_pos[7:0];
                 default: rddata = `VERSION_MAJOR;
             endcase
         end
@@ -201,6 +228,7 @@ module top(
             case(dc_select_r)
                 6'h0: rddata = dc_vscale_r;
                 6'h1: rddata = dc_active_vstart_r[8:1];
+                6'h7: rddata = {1'b0, cop_list_pos[14:8]};
                 6'h5: rddata = fx_fill_length_low;
                 default: rddata = `VERSION_MINOR;
             endcase
@@ -491,7 +519,7 @@ module top(
         if (sprcol_irq) begin
             irq_status_sprite_collision_next = 1;
         end
-        if (line_irq) begin
+        if (line_irq || cop_irq) begin
             irq_status_line_next = 1;
         end
         if (vblank_pulse) begin
@@ -684,17 +712,17 @@ module top(
         .vram_data0(vram_data0_r),
         .vram_data1(vram_data1_r),
 
-        .ib_addr(ib_addr_r),
-        .ib_addr_nibble(ib_addr_nibble_r),
-        .ib_4bit_mode(ib_4bit_mode_r),
-        .ib_cache_write_enabled(ib_cache_write_enabled_r),
-        .ib_transparency_enabled(ib_transparency_enabled_r),
-        .ib_one_byte_cache_cycling(ib_one_byte_cache_cycling_r),
-        .ib_mult_accum_cache32(ib_mult_accum_cache32_r),
-        .ib_cache8(ib_cache8_r),
-        .ib_wrdata(ib_wrdata_r),
-        .ib_do_access(ib_do_access_r),
-        .ib_write(ib_write_r),
+        .ib_addr(ib_addr_ad),
+        .ib_addr_nibble(ib_addr_nibble_ad),
+        .ib_4bit_mode(ib_4bit_mode_ad),
+        .ib_cache_write_enabled(ib_cache_write_enabled_ad),
+        .ib_transparency_enabled(ib_transparency_enabled_ad),
+        .ib_one_byte_cache_cycling(ib_one_byte_cache_cycling_ad),
+        .ib_mult_accum_cache32(ib_mult_accum_cache32_ad),
+        .ib_cache8(ib_cache8_ad),
+        .ib_wrdata(ib_wrdata_ad),
+        .ib_do_access(ib_do_access_ad),
+        .ib_write(ib_write_ad),
 
         .fx_transparency_enabled(fx_transparency_enabled),
         .fx_cache_write_enabled(fx_cache_write_enabled),
@@ -775,13 +803,24 @@ module top(
     wire        cop_ack;
     wire  [9:0] display_line;
 
+    wire [14:0] cop_list_pos;
+    wire        cop_irq;
+    wire  [9:0] display_dot;
+
     copper copper(
         .rst(reset),
         .clk(clk),
         .enabled(copper_enabled_r),
         .list_addr(copper_list_addr_r),
+        .list_pos(cop_list_pos),
         .line_event(spr_lb_erase_start),
         .display_line(display_line),
+        .display_dot(display_dot),
+        .poke_req(cop_poke_req),
+        .poke_addr(cop_poke_addr),
+        .poke_data(cop_poke_data),
+        .poke_grant(cop_poke_grant),
+        .irq(cop_irq),
         .bus_addr(cop_addr),
         .bus_rddata(cop_rddata),
         .bus_strobe(cop_strobe),
@@ -1047,6 +1086,7 @@ module top(
         .line_irq(line_irq),
         .scanline(scanline),
         .display_line(display_line),
+        .display_dot(display_dot),
 
         // Render interface
         .line_idx(line_idx),
