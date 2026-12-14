@@ -124,7 +124,7 @@ module composer(
     wire [9:0] x_counter = x_counter_r[10:1];
     wire [9:0] y_counter = y_counter_rr;
 
-    assign display_line = y_counter_r;
+    assign display_line = y_counter;   // the line being displayed (y_counter_r is already the next)
 
     // Peg scanline at 511 for lines 512-524
     assign scanline = y_counter[9] == 1 ? 9'b1_1111_1111 : y_counter_r[8:0];
