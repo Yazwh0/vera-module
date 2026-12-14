@@ -33,7 +33,13 @@ module vram_if(
     input  wire [14:0] if3_addr,
     output wire [31:0] if3_rddata,
     input  wire        if3_strobe,
-    output reg         if3_ack) /* synthesis syn_hier = "hard" */;
+    output reg         if3_ack,
+
+    // Interface 4 - 32-bit read only, the copper: last in priority
+    input  wire [14:0] if4_addr,
+    output wire [31:0] if4_rddata,
+    input  wire        if4_strobe,
+    output reg         if4_ack) /* synthesis syn_hier = "hard" */;
 
     //////////////////////////////////////////////////////////////////////////
     // Main RAM 128kB (32k x 32)
@@ -59,6 +65,7 @@ module vram_if(
     reg if1_ack_next;
     reg if2_ack_next;
     reg if3_ack_next;
+    reg if4_ack_next;
     
     reg [1:0] byte_0_transparency_nibblesel;
     reg [1:0] byte_1_transparency_nibblesel;
@@ -138,6 +145,7 @@ module vram_if(
         if1_ack_next = 1'b0;
         if2_ack_next = 1'b0;
         if3_ack_next = 1'b0;
+        if4_ack_next = 1'b0;
 
         if (if0_strobe) begin
             ram_addr     = if0_addr[16:2];
@@ -154,6 +162,10 @@ module vram_if(
         end else if (if3_strobe) begin
             ram_addr     = if3_addr;
             if3_ack_next = 1'b1;
+
+        end else if (if4_strobe) begin
+            ram_addr     = if4_addr;
+            if4_ack_next = 1'b1;
         end
     end
 
@@ -162,6 +174,7 @@ module vram_if(
         if1_ack <= if1_ack_next;
         if2_ack <= if2_ack_next;
         if3_ack <= if3_ack_next;
+        if4_ack <= if4_ack_next;
     end
 
     reg [1:0] if0_addr_r;
@@ -187,5 +200,6 @@ module vram_if(
     assign if1_rddata = ram_rddata;
     assign if2_rddata = ram_rddata;
     assign if3_rddata = ram_rddata;
+    assign if4_rddata = ram_rddata;
 
 endmodule

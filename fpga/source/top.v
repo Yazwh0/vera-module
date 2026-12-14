@@ -88,6 +88,8 @@ module top(
     reg        vram_addr_select_r,            vram_addr_select_next;
     reg  [5:0] dc_select_r,                   dc_select_next;
     reg        fpga_reconfigure_r,            fpga_reconfigure_next;
+    reg        copper_enabled_r,              copper_enabled_next;
+    reg [14:0] copper_list_addr_r,            copper_list_addr_next;
     reg  [1:0] fpga_boot_image_r,             fpga_boot_image_next;
     reg        irq_enable_vsync_r,            irq_enable_vsync_next;
     reg        irq_enable_line_r,             irq_enable_line_next;
@@ -264,7 +266,7 @@ module top(
     end
 
     wire do_read  = bus_read_r[2:1] == 2'b10;
-    wire do_write = bus_write_r[2:1] == 2'b10;
+    wire do_write_cpu = bus_write_r[2:1] == 2'b10;
 
     // A read or write is handled 2-3 clocks after it ends. On back to back bus cycles (a 65C816 16-bit load or store)
     // the next access has started by then and changed rdaddr_r or wraddr_r. So take a copy of the address when the
@@ -279,13 +281,26 @@ module top(
             wraddr_seen_r <= wraddr_r;
     end
 
-    wire [4:0] access_addr = do_write ? wraddr_seen_r : rdaddr_seen_r;
-    wire [7:0] write_data  = wrdata_r;
+    wire [4:0] access_addr_cpu = do_write_cpu ? wraddr_seen_r : rdaddr_seen_r;
+
+    // The copper's register writes go in when the CPU isn't reading or writing VERA, with their own DCSEL page
+    wire       cop_wr_req;
+    wire [4:0] cop_wr_addr;
+    wire [2:0] cop_wr_dcsel;
+    wire [7:0] cop_wr_data;
+    wire       cop_wr_grant = cop_wr_req && !do_write_cpu && !do_read;
+
+    wire       do_write    = do_write_cpu || cop_wr_grant;
+    wire [4:0] access_addr = cop_wr_grant ? cop_wr_addr : access_addr_cpu;
+    wire [7:0] write_data  = cop_wr_grant ? cop_wr_data : wrdata_r;
+    wire [5:0] dc_select_w = cop_wr_grant ? {3'b0, cop_wr_dcsel} : dc_select_r;
 
     always @* begin
         vram_addr_select_next            = vram_addr_select_r;
         dc_select_next                   = dc_select_r;
         fpga_reconfigure_next            = fpga_reconfigure_r;
+        copper_enabled_next              = copper_enabled_r;
+        copper_list_addr_next            = copper_list_addr_r;
         fpga_boot_image_next             = fpga_boot_image_r;
         irq_enable_audio_fifo_low_next   = irq_enable_audio_fifo_low_r;
         irq_enable_vsync_next            = irq_enable_vsync_r;
@@ -348,6 +363,15 @@ module top(
 
         // Note: writes to access addresses 00, 01, 02, 03 and 04 are handled inside the module addr_data
 
+        if (do_write && access_addr == 5'h09 && dc_select_w == 7) begin
+            copper_enabled_next = write_data[0];
+        end
+        if (do_write && access_addr == 5'h0A && dc_select_w == 7) begin
+            copper_list_addr_next[7:0] = write_data;
+        end
+        if (do_write && access_addr == 5'h0B && dc_select_w == 7) begin
+            copper_list_addr_next[14:8] = write_data[6:0];
+        end
         if (do_write && access_addr == 5'h05) begin
             fpga_reconfigure_next = write_data[7];
             if (write_data[7])
@@ -355,7 +379,7 @@ module top(
             dc_select_next        = write_data[6:1];
             vram_addr_select_next = write_data[0];
         end
-        if (do_write && access_addr == 5'h09 && dc_select_r == 0) begin
+        if (do_write && access_addr == 5'h09 && dc_select_w == 0) begin
             sprites_enabled_next     = write_data[6];
             l1_enabled_next          = write_data[5];
             l0_enabled_next          = write_data[4];
@@ -363,28 +387,28 @@ module top(
             chroma_disable_next      = write_data[2];
             video_output_mode_next   = write_data[1:0];
         end
-        if (do_write && access_addr == 5'h09 && dc_select_r == 1) begin
+        if (do_write && access_addr == 5'h09 && dc_select_w == 1) begin
             dc_active_hstart_next[9:2] = write_data;
             dc_active_hstart_next[1:0] = 0;
         end
-        if (do_write && access_addr == 5'h0A && dc_select_r == 0) begin
+        if (do_write && access_addr == 5'h0A && dc_select_w == 0) begin
             dc_hscale_next            = write_data;
         end
-        if (do_write && access_addr == 5'h0A && dc_select_r == 1) begin
+        if (do_write && access_addr == 5'h0A && dc_select_w == 1) begin
             dc_active_hstop_next[9:2] = write_data;
             dc_active_hstop_next[1:0] = 0;
         end
-        if (do_write && access_addr == 5'h0B && dc_select_r == 0) begin
+        if (do_write && access_addr == 5'h0B && dc_select_w == 0) begin
             dc_vscale_next             = write_data;
         end
-        if (do_write && access_addr == 5'h0B && dc_select_r == 1) begin
+        if (do_write && access_addr == 5'h0B && dc_select_w == 1) begin
             dc_active_vstart_next[8:1] = write_data;
             dc_active_vstart_next[0]   = 0;
         end
-        if (do_write && access_addr == 5'h0C && dc_select_r == 0) begin
+        if (do_write && access_addr == 5'h0C && dc_select_w == 0) begin
             dc_border_color_next      = write_data;
         end
-        if (do_write && access_addr == 5'h0C && dc_select_r == 1) begin
+        if (do_write && access_addr == 5'h0C && dc_select_w == 1) begin
             dc_active_vstop_next[8:1] = write_data;
             dc_active_vstop_next[0]   = 0;
         end
@@ -510,6 +534,8 @@ module top(
             vram_addr_select_r            <= 0;
             dc_select_r                   <= 0;
             fpga_reconfigure_r            <= 0;
+            copper_enabled_r              <= 0;
+            copper_list_addr_r            <= 0;
             fpga_boot_image_r             <= 0;
             sprites_enabled_r             <= 0;
             l0_enabled_r                  <= 0;
@@ -569,6 +595,8 @@ module top(
             vram_addr_select_r            <= vram_addr_select_next;
             dc_select_r                   <= dc_select_next;
             fpga_reconfigure_r            <= fpga_reconfigure_next;
+            copper_enabled_r              <= copper_enabled_next;
+            copper_list_addr_r            <= copper_list_addr_next;
             fpga_boot_image_r             <= fpga_boot_image_next;
             sprites_enabled_r             <= sprites_enabled_next;
             l0_enabled_r                  <= l0_enabled_next;
@@ -641,7 +669,7 @@ module top(
         .vram_rddata(vram_rddata),
 
         .vram_addr_select(vram_addr_select_r),
-        .dc_select(dc_select_r),
+        .dc_select(dc_select_w),
 
         .vram_addr_0(vram_addr_0_r),
         .vram_addr_1(vram_addr_1_r),
@@ -731,7 +759,38 @@ module top(
         .if3_addr(spr_addr),
         .if3_rddata(spr_rddata),
         .if3_strobe(spr_strobe),
-        .if3_ack(spr_ack));
+        .if3_ack(spr_ack),
+
+        .if4_addr(cop_addr),
+        .if4_rddata(cop_rddata),
+        .if4_strobe(cop_strobe),
+        .if4_ack(cop_ack));
+
+    //////////////////////////////////////////////////////////////////////////
+    // Copper
+    //////////////////////////////////////////////////////////////////////////
+    wire [14:0] cop_addr;
+    wire [31:0] cop_rddata;
+    wire        cop_strobe;
+    wire        cop_ack;
+    wire  [9:0] display_line;
+
+    copper copper(
+        .rst(reset),
+        .clk(clk),
+        .enabled(copper_enabled_r),
+        .list_addr(copper_list_addr_r),
+        .line_event(spr_lb_erase_start),
+        .display_line(display_line),
+        .bus_addr(cop_addr),
+        .bus_rddata(cop_rddata),
+        .bus_strobe(cop_strobe),
+        .bus_ack(cop_ack),
+        .wr_req(cop_wr_req),
+        .wr_addr(cop_wr_addr),
+        .wr_dcsel(cop_wr_dcsel),
+        .wr_data(cop_wr_data),
+        .wr_grant(cop_wr_grant));
 
     //////////////////////////////////////////////////////////////////////////
     // Renderers
@@ -987,6 +1046,7 @@ module top(
         .current_field(current_field),
         .line_irq(line_irq),
         .scanline(scanline),
+        .display_line(display_line),
 
         // Render interface
         .line_idx(line_idx),

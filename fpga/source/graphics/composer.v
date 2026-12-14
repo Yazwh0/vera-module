@@ -22,6 +22,7 @@ module composer(
     output reg         line_irq,
 
     output wire [8:0]  scanline,
+    output wire [9:0]  display_line,
 
     // Render interface
     output wire  [8:0] line_idx,
@@ -122,6 +123,8 @@ module composer(
 
     wire [9:0] x_counter = x_counter_r[10:1];
     wire [9:0] y_counter = y_counter_rr;
+
+    assign display_line = y_counter_r;
 
     // Peg scanline at 511 for lines 512-524
     assign scanline = y_counter[9] == 1 ? 9'b1_1111_1111 : y_counter_r[8:0];
