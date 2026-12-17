@@ -7,6 +7,7 @@ module sprite_renderer(
     // Register interface
     output wire  [3:0] collisions,
     output reg         sprcol_irq,
+    input  wire        effects_on,         // sprite effects (DCSEL 8): the line buffer's bits 15:10 hold effects, not collisions
 
     // Composer interface
     input  wire  [8:0] line_idx,
@@ -72,6 +73,8 @@ module sprite_renderer(
     // sprite_attr_sel_r=0
     wire [11:0] sprite_attr_addr           = sprite_attr[11:0];
     wire        sprite_attr_mode           = sprite_attr[15];
+    wire        sprite_attr_effect         = sprite_attr[14];   // an effect sprite: pixels 1-15 are effects
+    wire  [1:0] sprite_attr_effect_op      = sprite_attr[13:12];
     wire  [9:0] sprite_attr_x              = sprite_attr[25:16];
 
     // sprite_attr_sel_r=1
@@ -87,6 +90,8 @@ module sprite_renderer(
     // Registers to hold attributes of sprite being rendered
     reg  [11:0] sprite_addr_r;
     reg         sprite_mode_r;
+    reg         sprite_effect_r;
+    reg   [1:0] sprite_effect_op_r;
     reg   [9:0] sprite_x_r;
 
     reg   [5:0] sprite_line_r;
@@ -187,6 +192,8 @@ module sprite_renderer(
 
             sprite_addr_r           <= 0;
             sprite_mode_r           <= 0;
+            sprite_effect_r         <= 0;
+            sprite_effect_op_r      <= 0;
             sprite_x_r              <= 0;
             sprite_line_r           <= 0;
             sprite_hflip_r          <= 0;
@@ -204,6 +211,8 @@ module sprite_renderer(
             if (save_lo) begin
                 sprite_addr_r           <= sprite_attr_addr;
                 sprite_mode_r           <= sprite_attr_mode;
+                sprite_effect_r         <= sprite_attr_effect;
+                sprite_effect_op_r      <= sprite_attr_effect_op;
                 sprite_x_r              <= sprite_attr_x;
             end
             if (save_hi) begin
@@ -315,17 +324,27 @@ module sprite_renderer(
         tmp_pixel_color[3:0]
     };
 
+    // Sprite effects. With them on, an effect sprite's pixels 1 to 15 are effects: the value (the pixel) and the op go
+    // in the line buffer's bits 15:12 and 11:10, for the composer to apply to the layers, unless a lower-numbered
+    // sprite's effect is there already. Its other pixels draw as normal. Collisions are off, as the effects use their
+    // bits. Normal pixels keep the effect bits that are there.
+    wire       effect_pixel    = effects_on && sprite_effect_r && tmp_pixel_color[7:4] == 4'b0;
+    wire [3:0] collision_mask  = effects_on ? 4'b0 : sprite_collision_mask_r;
+
     // Compose data to be written to line buffer
-    assign linebuf_wrdata = {linebuf_rddata[15:12] | sprite_collision_mask_r, 2'b0, sprite_z_r, cur_pixel_color};
+    assign linebuf_wrdata = effect_pixel ?
+        {tmp_pixel_color[3:0], sprite_effect_op_r, linebuf_rddata[9:0]} :
+        {linebuf_rddata[15:12] | collision_mask, effects_on ? linebuf_rddata[11:10] : 2'b0, sprite_z_r, cur_pixel_color};
 
     // Determine if current pixel should be rendered
     wire dest_pixel_is_transparent = (linebuf_rddata[7:0] == 8'b0);
-	wire render_pixel = !pixel_is_transparent && ((sprite_z_r > linebuf_rddata[9:8]) || dest_pixel_is_transparent);
+	wire render_pixel = !pixel_is_transparent && (effect_pixel ? linebuf_rddata[15:12] == 4'b0 :
+        ((sprite_z_r > linebuf_rddata[9:8]) || dest_pixel_is_transparent));
 
     // Determine collision for the current pixel
     wire [3:0] collision =
         linebuf_idx_r < 'd640 &&
-        (!pixel_is_transparent && sprite_collision_mask_r != 4'b0) ? (linebuf_rddata[15:12] & sprite_collision_mask_r) : 4'b0;
+        (!pixel_is_transparent && collision_mask != 4'b0) ? (linebuf_rddata[15:12] & collision_mask) : 4'b0;
 
     // Render state machine
     always @* begin

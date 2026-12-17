@@ -17,6 +17,9 @@ module composer(
     input  wire        layer0_enabled,
     input  wire        layer1_enabled,
     input  wire        sprites_enabled,
+    input  wire        effects_on,
+    input  wire        effects_layer0,
+    input  wire        effects_layer1,
 
     output reg         current_field,
     output reg         line_irq,
@@ -186,6 +189,28 @@ module composer(
         end
     end
 
+    // Sprite effects: an effect in the sprite line buffer (bits 15:12 the value, 11:10 the op) changes the palette row
+    // (bits 7:4) of an opaque pixel of the layers it applies to: ADD, XOR, OR or CLEAR (AND NOT)
+    wire [3:0] effect_value = sprite_lb_rddata[15:12];
+    wire [1:0] effect_op    = sprite_lb_rddata[11:10];
+    wire       effect       = effects_on && sprites_enabled && effect_value != 4'b0;
+
+    function [7:0] apply_effect(input [7:0] index);
+        reg [3:0] row;
+        begin
+            case (effect_op)
+                2'd0: row = index[7:4] + effect_value;
+                2'd1: row = index[7:4] ^ effect_value;
+                2'd2: row = index[7:4] | effect_value;
+                2'd3: row = index[7:4] & ~effect_value;
+            endcase
+            apply_effect = {row, index[3:0]};
+        end
+    endfunction
+
+    wire [7:0] layer0_color = effect && effects_layer0 ? apply_effect(layer0_lb_rddata) : layer0_lb_rddata;
+    wire [7:0] layer1_color = effect && effects_layer1 ? apply_effect(layer1_lb_rddata) : layer1_lb_rddata;
+
     // Compose the display
     always @* begin
         display_data = border_color;
@@ -193,9 +218,9 @@ module composer(
         if (display_active) begin
             display_data = 8'h00;
             if (sprites_enabled && sprite_opaque && sprite_z1) display_data = sprite_lb_rddata[7:0];
-            if (layer0_enabled  && layer0_opaque)              display_data = layer0_lb_rddata;
+            if (layer0_enabled  && layer0_opaque)              display_data = layer0_color;
             if (sprites_enabled && sprite_opaque && sprite_z2) display_data = sprite_lb_rddata[7:0];
-            if (layer1_enabled  && layer1_opaque)              display_data = layer1_lb_rddata;
+            if (layer1_enabled  && layer1_opaque)              display_data = layer1_color;
             if (sprites_enabled && sprite_opaque && sprite_z3) display_data = sprite_lb_rddata[7:0];
         end
     end

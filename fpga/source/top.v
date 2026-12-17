@@ -105,6 +105,7 @@ module top(
     reg  [7:0] dc_hscale_r,                   dc_hscale_next;
     reg  [7:0] dc_vscale_r,                   dc_vscale_next;
     reg  [7:0] dc_border_color_r,             dc_border_color_next;
+    reg  [2:0] sprite_fx_r,                   sprite_fx_next;          // DCSEL 8 $9F29: on, layer 1, layer 0
     reg  [9:0] dc_active_hstart_r,            dc_active_hstart_next;
     reg  [9:0] dc_active_hstop_r,             dc_active_hstop_next;
     reg  [8:0] dc_active_vstart_r,            dc_active_vstart_next;
@@ -184,6 +185,7 @@ module top(
             case(dc_select_r)
                 6'h0: rddata = {current_field, sprites_enabled_r, l1_enabled_r, l0_enabled_r, line_interlace_mode_r, chroma_disable_r, video_output_mode_r};
                 6'h1: rddata = dc_active_hstart_r[9:2];
+                6'h8: rddata = {sprite_fx_r[2], 5'b0, sprite_fx_r[1:0]};
                 6'h2: rddata = {fx_transparency_enabled, fx_cache_write_enabled, fx_cache_fill_enabled, fx_one_byte_cache_cycling, fx_16bit_hop, fx_4bit_mode, fx_addr1_mode};
                 default: rddata = "V";
             endcase
@@ -304,6 +306,7 @@ module top(
         dc_hscale_next                   = dc_hscale_r;
         dc_vscale_next                   = dc_vscale_r;
         dc_border_color_next             = dc_border_color_r;
+        sprite_fx_next                   = sprite_fx_r;
         dc_active_hstart_next            = dc_active_hstart_r;
         dc_active_hstop_next             = dc_active_hstop_r;
         dc_active_vstart_next            = dc_active_vstart_r;
@@ -362,6 +365,10 @@ module top(
             line_interlace_mode_next = write_data[3];
             chroma_disable_next      = write_data[2];
             video_output_mode_next   = write_data[1:0];
+        end
+        // Sprite effects (DCSEL 8): bit 7 on, bit 1 layer 1, bit 0 layer 0
+        if (do_write && access_addr == 5'h09 && dc_select_r == 8) begin
+            sprite_fx_next = {write_data[7], write_data[1:0]};
         end
         if (do_write && access_addr == 5'h09 && dc_select_r == 1) begin
             dc_active_hstart_next[9:2] = write_data;
@@ -520,6 +527,7 @@ module top(
             dc_hscale_r                   <= 8'd128;
             dc_vscale_r                   <= 8'd128;
             dc_border_color_r             <= 0;
+            sprite_fx_r                   <= 0;
             dc_active_hstart_r            <= 10'd0;
             dc_active_hstop_r             <= 10'd640;
             dc_active_vstart_r            <= 9'd0;
@@ -579,6 +587,7 @@ module top(
             dc_hscale_r                   <= dc_hscale_next;
             dc_vscale_r                   <= dc_vscale_next;
             dc_border_color_r             <= dc_border_color_next;
+            sprite_fx_r                   <= sprite_fx_next;
             dc_active_hstart_r            <= dc_active_hstart_next;
             dc_active_hstop_r             <= dc_active_hstop_next;
             dc_active_vstart_r            <= dc_active_vstart_next;
@@ -886,6 +895,7 @@ module top(
         // Register interface
         .collisions(sprite_collisions),
         .sprcol_irq(sprcol_irq),
+        .effects_on(sprite_fx_r[2]),
 
         // Composer interface
         .line_idx(line_idx),
@@ -983,6 +993,9 @@ module top(
         .layer0_enabled(l0_enabled_r),
         .layer1_enabled(l1_enabled_r),
         .sprites_enabled(sprites_enabled_r),
+        .effects_on(sprite_fx_r[2]),
+        .effects_layer0(sprite_fx_r[0]),
+        .effects_layer1(sprite_fx_r[1]),
 
         .current_field(current_field),
         .line_irq(line_irq),
